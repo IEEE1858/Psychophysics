@@ -19,7 +19,7 @@ import ImageStatsTable from '../components/ImageStatsTable'
 import PlotlyChart from '../components/PlotlyChart'
 import './pages.css'
 
-// One demographic dimension (gender, lighting, display, country, imaging
+// One demographic dimension (age, gender, lighting, display, country, imaging
 // expertise, color blindness, vision degradation), broken into its distinct
 // values — the single-variable generalization of the "Expert vs. layperson"
 // section on the main analytics page. A second dimension for cross-tab

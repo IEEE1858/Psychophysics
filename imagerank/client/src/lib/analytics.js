@@ -38,6 +38,7 @@ export function groupColor(key, index) {
 // the main analytics page; a second dimension for cross-tab comparison is a
 // planned follow-up (each page currently groups by exactly one variable).
 export const DEMOGRAPHIC_DIMENSIONS = [
+  { slug: 'age', label: 'Age' },
   { slug: 'gender', label: 'Gender' },
   { slug: 'lighting', label: 'Lighting condition' },
   { slug: 'display', label: 'Display type' },
