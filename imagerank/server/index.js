@@ -45,7 +45,7 @@ const {
   buildGoogleAuthUrl,
   exchangeCodeForProfile,
 } = require("./auth");
-const { summarize } = require("./stats");
+const { summarize, welchPValue, holmAdjust } = require("./stats");
 
 const app = express();
 
@@ -941,7 +941,83 @@ function buildDimensionBreakdown(rows, dimensionKey) {
     };
   });
 
-  return { dimension: dimensionKey, label: dimension.label, groups };
+  const significance = buildSignificance(
+    groups.map(({ key, label }) => ({
+      key,
+      label,
+      rows: rows.filter((row) => dimension.getter(row) === key),
+    }))
+  );
+
+  return { dimension: dimensionKey, label: dimension.label, groups, significance };
+}
+
+// A group needs this many participants before it is compared with others.
+const MIN_GROUP_PARTICIPANTS = 10;
+const SIGNIFICANCE_ALPHA = 0.05;
+
+// Which groups differ significantly, per collection and selection (issue #85).
+// Each participant counts once, as their mean level (% of each image's max):
+// their rankings aren't independent, so testing every ranking would overstate
+// the sample size. Every pair of large-enough groups gets a Welch t-test, with
+// p-values Holm-adjusted across all tests in this breakdown.
+function buildSignificance(groups) {
+  const tests = [];
+  const comparisons = COLLECTIONS.flatMap(({ id, label }) =>
+    [
+      { measure: "favorite", column: "favorite_level" },
+      { measure: "realism", column: "most_realistic_level" },
+    ].map(({ measure, column }) => {
+      const samples = groups.map((group) => {
+        const byParticipant = new Map();
+        for (const row of group.rows) {
+          const fraction = levelFraction(row[column], row.max_level);
+          if (row.collection_id !== id || fraction == null) continue;
+          if (!byParticipant.has(row.participant_id)) byParticipant.set(row.participant_id, []);
+          byParticipant.get(row.participant_id).push(fraction * 100);
+        }
+        const means = Array.from(byParticipant.values(), (values) => summarize(values).mean);
+        return { key: group.key, label: group.label, stats: summarize(means) };
+      });
+
+      const eligible = samples.filter((sample) => sample.stats.n >= MIN_GROUP_PARTICIPANTS);
+      const pairs = [];
+      eligible.forEach((a, i) => {
+        for (const b of eligible.slice(i + 1)) {
+          const [high, low] = a.stats.mean >= b.stats.mean ? [a, b] : [b, a];
+          const side = ({ key, label: name, stats }) => ({ key, label: name, n: stats.n, mean: stats.mean });
+          const pair = { high: side(high), low: side(low), p: welchPValue(a.stats, b.stats) };
+          pairs.push(pair);
+          tests.push(pair);
+        }
+      });
+
+      return {
+        collectionId: id,
+        collectionLabel: label,
+        measure,
+        compared: eligible.map((sample) => ({ key: sample.key, label: sample.label, n: sample.stats.n })),
+        excluded: samples
+          .filter((sample) => sample.stats.n < MIN_GROUP_PARTICIPANTS)
+          .map((sample) => ({ key: sample.key, label: sample.label, n: sample.stats.n })),
+        pairs,
+      };
+    })
+  );
+
+  const adjusted = holmAdjust(tests.map((pair) => pair.p));
+  tests.forEach((pair, index) => {
+    pair.p = adjusted[index];
+  });
+
+  return {
+    minParticipants: MIN_GROUP_PARTICIPANTS,
+    alpha: SIGNIFICANCE_ALPHA,
+    comparisons: comparisons.map(({ pairs, ...comparison }) => ({
+      ...comparison,
+      differences: pairs.filter((pair) => pair.p < SIGNIFICANCE_ALPHA).sort((a, b) => a.p - b.p),
+    })),
+  };
 }
 
 // Per-image means (for the clickable realism-vs-favorite scatter), keyed by

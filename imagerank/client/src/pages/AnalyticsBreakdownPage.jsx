@@ -13,6 +13,7 @@ import {
   groupColor,
   useAnalyticsFilters,
 } from '../lib/analytics'
+import SignificanceSummary from '../components/SignificanceSummary'
 import { AnalyticsFilterBar } from '../components/AnalyticsFilters'
 import AdminLogin from '../components/AdminLogin'
 import ImageStatsTable from '../components/ImageStatsTable'
@@ -302,6 +303,8 @@ function BreakdownView({ dimensionSlug, dimensionLabel, onSignOut }) {
               <StatCard key={group.key} label={group.label} value={group.n} sub="participants" />
             ))}
           </div>
+
+          <SignificanceSummary significance={data.breakdown.significance} dimensionLabel={dimensionLabel} />
 
           <section className="analytics-section">
             <h2 className="admin-detail-subtitle">Distribution of selected levels, by {dimensionLabel.toLowerCase()}</h2>
