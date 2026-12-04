@@ -997,8 +997,9 @@ function buildSignificance(groups) {
         collectionLabel: label,
         measure,
         compared: eligible.map((sample) => ({ key: sample.key, label: sample.label, n: sample.stats.n })),
+        // Groups with no answers for this collection/selection aren't worth listing.
         excluded: samples
-          .filter((sample) => sample.stats.n < MIN_GROUP_PARTICIPANTS)
+          .filter((sample) => sample.stats.n > 0 && sample.stats.n < MIN_GROUP_PARTICIPANTS)
           .map((sample) => ({ key: sample.key, label: sample.label, n: sample.stats.n })),
         pairs,
       };
