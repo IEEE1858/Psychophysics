@@ -845,12 +845,36 @@ function buildExpertiseComparison(rows) {
 
 // --- Demographic breakdown pages ---------------------------------------------
 
+// Age ranges for the age breakdown, youngest first; `max` is inclusive.
+const AGE_GROUPS = [
+  { label: "Under 18", max: 17 },
+  { label: "18–24", max: 24 },
+  { label: "25–34", max: 34 },
+  { label: "35–44", max: 44 },
+  { label: "45–54", max: 54 },
+  { label: "55–64", max: 64 },
+  { label: "65+", max: Infinity },
+];
+
+// The age range a participant falls in, or null if age wasn't recorded (which
+// leaves them out of the breakdown).
+function ageGroup(age) {
+  if (age == null) return null;
+  return AGE_GROUPS.find((group) => Math.floor(age) <= group.max)?.label ?? null;
+}
+
 // Maps each breakdown page's URL slug to the row field it groups by and a
 // display label. Every dimension's groups are the raw values found in the
 // data (sorted alphabetically) and display exactly as stored, matching the
-// filter dropdowns above — except imaging-expert, whose values are derived
-// rather than a raw column, so it gets a fixed order and its own labels.
+// filter dropdowns above — except age and imaging-expert, whose values are
+// derived rather than a raw column, so they get a fixed order (and, for
+// imaging-expert, its own labels).
 const DEMOGRAPHIC_DIMENSIONS = {
+  age: {
+    label: "Age",
+    getter: (row) => ageGroup(row.age),
+    order: AGE_GROUPS.map((group) => group.label),
+  },
   gender: { label: "Gender", getter: (row) => row.gender },
   lighting: { label: "Lighting condition", getter: (row) => row.lighting },
   display: { label: "Display type", getter: (row) => row.display_type },
@@ -1044,7 +1068,7 @@ app.get("/api/admin/analytics", requireAdmin, (req, res) => {
   }
 });
 
-// One demographic/condition dimension (gender, lighting, display, country,
+// One demographic/condition dimension (age, gender, lighting, display, country,
 // imaging-expert, color-blindness, vision-degredation), broken into its
 // distinct values, each with the same per-collection favorite/realism stats
 // as the main dashboard. Accepts the same filter query params as
