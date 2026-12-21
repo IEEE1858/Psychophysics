@@ -460,15 +460,22 @@ function updateAdminPassword(username, newPassword) {
   return info.changes > 0;
 }
 
+// The admin's current password hash, or null if there is no such admin. Admin
+// session tokens are checked against it, so a password change revokes them.
+function getAdminPasswordHash(username) {
+  const row = db.prepare("SELECT password_hash FROM admin_users WHERE username = ?").get(username);
+  return row ? row.password_hash : null;
+}
+
 function verifyAdmin(username, password) {
   if (!username || !password) {
     return false;
   }
-  const row = db.prepare("SELECT password_hash FROM admin_users WHERE username = ?").get(username);
-  if (!row) {
+  const passwordHash = getAdminPasswordHash(username);
+  if (!passwordHash) {
     return false;
   }
-  return verifyPassword(password, row.password_hash);
+  return verifyPassword(password, passwordHash);
 }
 
 // Seed an admin account from env vars on startup (no credentials in source).
@@ -675,6 +682,7 @@ module.exports = {
   db,
   DB_PATH,
   verifyAdmin,
+  getAdminPasswordHash,
   adminUserExists,
   createAdminUser,
   listAdminUsers,

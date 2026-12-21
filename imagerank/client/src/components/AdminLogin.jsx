@@ -6,8 +6,8 @@ import TextField from '@mui/material/TextField'
 import '../pages/pages.css'
 
 // Admin sign-in form, shared by every admin route. On success it hands the
-// validated Basic-auth token back to the caller (which stores it via
-// useAdminAuth's signIn); this component never touches sessionStorage itself.
+// 30-day session token from the server back to the caller (which stores it via
+// useAdminAuth's signIn); this component never touches storage itself.
 function AdminLogin({ onAuthenticated }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -18,10 +18,9 @@ function AdminLogin({ onAuthenticated }) {
     event.preventDefault()
     setError('')
     setSubmitting(true)
-    const token = btoa(`${username}:${password}`)
     try {
-      await axios.get('/api/admin/me', { headers: { Authorization: `Basic ${token}` } })
-      onAuthenticated(token)
+      const { data } = await axios.post('/api/admin/login', { username, password })
+      onAuthenticated(data.token)
     } catch (requestError) {
       if (requestError.response?.status === 401) {
         setError('Invalid username or password.')

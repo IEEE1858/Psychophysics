@@ -280,10 +280,10 @@ function AdminUsersPanel({ signIn }) {
         { newPassword },
         { headers: authHeader() },
       )
-      // The server verified the *current* password (Basic auth) and returns the
-      // username; refresh the stored Basic token so the session keeps working
-      // with the new password instead of 401-ing on the next request.
-      signIn(btoa(`${response.data.username}:${newPassword}`))
+      // The new password revokes every session token issued under the old one,
+      // this one included, so store the fresh token the server sends back
+      // instead of 401-ing on the next request.
+      signIn(response.data.token)
       setPwSuccess('Your password has been changed.')
       setNewPassword('')
       setConfirmPassword('')

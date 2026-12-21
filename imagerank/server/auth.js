@@ -1,8 +1,8 @@
 // Participant auth (issue #31): a small, dependency-free layer for optional
-// sign-in. Sessions are HMAC-signed bearer tokens (same spirit as the
-// hand-rolled scrypt hashing in db.js — no jsonwebtoken), and Google sign-in
-// uses the server-side authorization-code flow with Node's global fetch (no
-// google-auth-library).
+// sign-in, plus the admin dashboard's session tokens. Sessions are HMAC-signed
+// bearer tokens (same spirit as the hand-rolled scrypt hashing in db.js — no
+// jsonwebtoken), and Google sign-in uses the server-side authorization-code
+// flow with Node's global fetch (no google-auth-library).
 const { createHmac, randomBytes, timingSafeEqual } = require("node:crypto");
 
 // Signing secret for session + OAuth-state tokens. Required in production; in
@@ -16,7 +16,7 @@ if (!process.env.AUTH_TOKEN_SECRET) {
   );
 }
 
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days, participants and admins alike
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_OAUTH_CLIENT_ID || "";
@@ -71,14 +71,17 @@ function signToken(accountId) {
   return encodeToken({ sub: Number(accountId), iat: now, exp: now + SESSION_TTL_MS });
 }
 
-// Pull a bearer token off the Authorization header and return its accountId.
-function accountIdFromRequest(req) {
+// The bearer token on the Authorization header, or null.
+function bearerToken(req) {
   const header = req.get("authorization") || "";
   const match = header.match(/^Bearer\s+(.+)$/i);
-  if (!match) {
-    return null;
-  }
-  const payload = decodeToken(match[1]);
+  return match ? match[1] : null;
+}
+
+// Pull a bearer token off the Authorization header and return its accountId.
+// Admin tokens carry no `sub`, so they never pass for a participant session.
+function accountIdFromRequest(req) {
+  const payload = decodeToken(bearerToken(req));
   return payload && payload.sub != null ? Number(payload.sub) : null;
 }
 
@@ -97,6 +100,48 @@ function requireAuth(req, res, next) {
   }
   req.accountId = accountId;
   next();
+}
+
+// --- Admin sessions ---------------------------------------------------------
+//
+// Signing in to the admin dashboard trades the username and password for a
+// token that lasts SESSION_TTL_MS, so the browser never has to hold on to the
+// password itself. Each token carries a fingerprint of the admin's password
+// hash at the time it was issued: changing the password (or deleting the
+// admin) revokes every token issued before it.
+
+function adminPasswordVersion(passwordHash) {
+  return createHmac("sha256", TOKEN_SECRET)
+    .update(`admin-password:${passwordHash}`)
+    .digest("base64url")
+    .slice(0, 22);
+}
+
+function signAdminToken(username, passwordHash) {
+  const now = Date.now();
+  return encodeToken({
+    typ: "admin",
+    adm: username,
+    pwv: adminPasswordVersion(passwordHash),
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+  });
+}
+
+// The admin username the request's bearer token was issued to, or null if it
+// has none, it is not an admin token, it has expired, or it predates the
+// admin's current password. `getPasswordHash(username)` returns that admin's
+// current hash, or nothing if there is no such admin.
+function adminUsernameFromRequest(req, getPasswordHash) {
+  const payload = decodeToken(bearerToken(req));
+  if (!payload || payload.typ !== "admin" || typeof payload.adm !== "string") {
+    return null;
+  }
+  const passwordHash = getPasswordHash(payload.adm);
+  if (!passwordHash || payload.pwv !== adminPasswordVersion(passwordHash)) {
+    return null;
+  }
+  return payload.adm;
 }
 
 // --- Google OAuth -----------------------------------------------------------
@@ -180,6 +225,8 @@ module.exports = {
   signToken,
   optionalAuth,
   requireAuth,
+  signAdminToken,
+  adminUsernameFromRequest,
   googleConfigured,
   signOAuthState,
   verifyOAuthState,

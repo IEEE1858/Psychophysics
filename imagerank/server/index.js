@@ -15,6 +15,7 @@ const {
   exportAll,
   exportRankingsFlat,
   verifyAdmin,
+  getAdminPasswordHash,
   adminUserExists,
   createAdminUser,
   listAdminUsers,
@@ -39,6 +40,8 @@ const {
   signToken,
   optionalAuth,
   requireAuth,
+  signAdminToken,
+  adminUsernameFromRequest,
   googleConfigured,
   signOAuthState,
   verifyOAuthState,
@@ -651,9 +654,19 @@ app.get("/api/auth/google/callback", async (req, res) => {
   }
 });
 
-// --- Admin dashboard (HTTP Basic auth against admin_users) ------------------
+// --- Admin dashboard (admin_users) ------------------------------------------
+//
+// The dashboard signs in through POST /api/admin/login and then sends the
+// 30-day admin session token it gets back as a Bearer header. HTTP Basic is
+// still accepted, for scripts and for a client built before the token existed.
 
 function requireAdmin(req, res, next) {
+  const tokenUsername = adminUsernameFromRequest(req, getAdminPasswordHash);
+  if (tokenUsername) {
+    req.adminUsername = tokenUsername;
+    return next();
+  }
+
   const header = req.get("authorization") || "";
   const match = header.match(/^Basic\s+(.+)$/i);
 
@@ -677,7 +690,19 @@ function requireAdmin(req, res, next) {
   return res.status(401).json({ error: "Authentication required." });
 }
 
-// Lightweight endpoint the login form uses to validate credentials.
+// Trade an admin's username and password for a session token that keeps them
+// signed in for 30 days.
+app.post("/api/admin/login", (req, res) => {
+  const username = String(req.body?.username ?? "");
+  const password = String(req.body?.password ?? "");
+
+  if (!verifyAdmin(username, password)) {
+    return res.status(401).json({ error: "Invalid username or password." });
+  }
+  res.json({ username, token: signAdminToken(username, getAdminPasswordHash(username)) });
+});
+
+// Lightweight endpoint the client uses to check a stored session is still good.
 app.get("/api/admin/me", requireAdmin, (req, res) => {
   res.json({ username: req.adminUsername });
 });
@@ -1231,8 +1256,10 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
 });
 
 // Change the signed-in admin's own password. requireAdmin has already verified
-// the current credentials (sent as Basic auth), so we only need the new one.
-// Returns the username so the client can refresh its stored Basic token.
+// the caller, so we only need the new one. The new password revokes every
+// session token issued under the old one, this caller's included, so the
+// response carries a fresh token (and the username, for a client that still
+// signs in with Basic auth and rebuilds its credentials from it).
 app.post("/api/admin/change-password", requireAdmin, (req, res) => {
   const newPassword = req.body?.newPassword ?? "";
 
@@ -1245,7 +1272,11 @@ app.post("/api/admin/change-password", requireAdmin, (req, res) => {
     if (!updated) {
       return res.status(404).json({ error: "Admin account not found." });
     }
-    res.json({ ok: true, username: req.adminUsername });
+    res.json({
+      ok: true,
+      username: req.adminUsername,
+      token: signAdminToken(req.adminUsername, getAdminPasswordHash(req.adminUsername)),
+    });
   } catch (error) {
     console.error("Failed to change admin password", error);
     res.status(500).json({ error: "Failed to change password." });

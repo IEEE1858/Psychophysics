@@ -6,7 +6,7 @@ import { getParticipantId, setParticipantId } from './session'
 // localStorage (survives restarts, so a returning participant stays signed in)
 // and sent as a Bearer header. Signing in resolves the account's participant so
 // progress resumes across devices. This is entirely separate from admin auth
-// (see lib/adminAuth.js), which uses sessionStorage + HTTP Basic.
+// (see lib/adminAuth.js), which keeps its own token under its own key.
 const AUTH_TOKEN_KEY = 'authToken'
 
 export function getAuthToken() {
