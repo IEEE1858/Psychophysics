@@ -8,6 +8,7 @@ import { authHeader, useAdminAuth } from '../lib/adminAuth'
 import {
   DEMOGRAPHIC_DIMENSIONS,
   baseLayout,
+  collectionColor,
   emptyFilterOptions,
   formatStat,
   groupColor,
@@ -200,6 +201,155 @@ function BreakdownView({ dimensionSlug, dimensionLabel, onSignOut }) {
     [navigate],
   )
 
+  // Age-only: every ranking plotted individually (age on x, selected level on
+  // y) rather than bucketed into the age ranges the rest of this page uses —
+  // a bucket can hide a finer-grained trend within it. One plot per
+  // collection × selection, in the order asked for: HDR then Sharpening.
+  const ageScatterCollections = useMemo(() => data?.breakdown?.ageScatter ?? [], [data])
+
+  // Best-fit trendline (linear/polynomial/exponential, chosen server-side by
+  // R²) drawn as a solid line over each scatter, plus a caption naming the
+  // model and its R².
+  const buildAgeChart = useCallback((key, title, points, selectionKey, color, trend) => {
+    const data = [
+      {
+        type: 'scatter',
+        mode: 'markers',
+        x: points.map((point) => point.age),
+        y: points.map((point) => point[selectionKey]),
+        marker: { color, size: 8, opacity: 0.6 },
+      },
+    ]
+    if (trend) {
+      data.push({
+        type: 'scatter',
+        mode: 'lines',
+        x: trend.curve.map((point) => point.x),
+        y: trend.curve.map((point) => point.y),
+        line: { color: '#1d3557', width: 2.5 },
+        hoverinfo: 'skip',
+      })
+    }
+    return { key, title, data, trend }
+  }, [])
+
+  const ageScatterCharts = useMemo(() => {
+    const byId = new Map(ageScatterCollections.map((collection) => [collection.id, collection]))
+    return ['hdr', 'sharpness'].flatMap((id) => {
+      const collection = byId.get(id)
+      if (!collection) {
+        return []
+      }
+      const color = collectionColor(id)
+      const favoritePoints = collection.points.filter((point) => point.favorite != null)
+      const realismPoints = collection.points.filter((point) => point.realism != null)
+      return [
+        buildAgeChart(`${id}-favorite`, `${collection.label} Favorite`, favoritePoints, 'favorite', color, collection.favoriteTrend),
+        buildAgeChart(`${id}-realism`, `${collection.label} Most Realistic`, realismPoints, 'realism', color, collection.realismTrend),
+      ]
+    })
+  }, [ageScatterCollections, buildAgeChart])
+
+  const ageScatterLayout = useMemo(
+    () =>
+      baseLayout({
+        showlegend: false,
+        xaxis: { title: { text: 'Subject age (years)' }, zeroline: false },
+        yaxis: { title: { text: 'Selected processing level' }, dtick: 1, rangemode: 'tozero' },
+        margin: { l: 48, r: 12, t: 12, b: 44 },
+      }),
+    [],
+  )
+
+  // Every other dimension's version of the same idea: one scatter + best-fit
+  // line per group (colored to match the box plot above), so e.g. the gender
+  // page can show whether the age trend differs between Female/Male/Non-binary.
+  // Skipped on the age page itself, which already has its own un-grouped
+  // version above (grouping these by age bucket would just refit each line to
+  // a narrow age slice).
+  const groupAgeTrendCharts = useMemo(() => {
+    if (dimensionSlug === 'age') {
+      return []
+    }
+    return ['hdr', 'sharpness'].flatMap((id) => {
+      const meta = collectionMeta.find((entry) => entry.id === id)
+      if (!meta) {
+        return []
+      }
+      return ['favorite', 'realism'].map((selection) => {
+        const pointsKey = selection === 'favorite' ? 'favoriteAgePoints' : 'realismAgePoints'
+        const trendKey = selection === 'favorite' ? 'favoriteTrend' : 'realismTrend'
+        const data = []
+        const trends = []
+        groups.forEach((group, index) => {
+          const collection = group.collections.find((entry) => entry.id === id)
+          const color = groupColor(group.key, index)
+          const points = collection?.[pointsKey] ?? []
+          if (points.length > 0) {
+            data.push({
+              type: 'scatter',
+              mode: 'markers',
+              name: group.label,
+              x: points.map((point) => point.x),
+              y: points.map((point) => point.y),
+              marker: { color, size: 7, opacity: 0.55 },
+              legendgroup: group.key,
+            })
+          }
+          const trend = collection?.[trendKey]
+          if (trend) {
+            data.push({
+              type: 'scatter',
+              mode: 'lines',
+              name: `${group.label} fit`,
+              x: trend.curve.map((point) => point.x),
+              y: trend.curve.map((point) => point.y),
+              line: { color, width: 2.5 },
+              legendgroup: group.key,
+              showlegend: false,
+              hoverinfo: 'skip',
+            })
+            trends.push({ key: group.key, label: group.label, color, ...trend })
+          }
+        })
+        return {
+          key: `${id}-${selection}`,
+          title: `${meta.label} ${selection === 'favorite' ? 'Favorite' : 'Most Realistic'}`,
+          data,
+          trends,
+        }
+      })
+    })
+  }, [dimensionSlug, collectionMeta, groups])
+
+  // The custom legend's minimum column width, sized to this page's own
+  // longest group label rather than one fixed value for every dimension —
+  // short labels (gender's "Female"/"Male"/"Non-binary") pack several per
+  // row instead of each being forced into a needlessly wide column that only
+  // fits one per row, while a dimension with long labels (country, vision
+  // degradation) still gets enough room to avoid truncating unnecessarily.
+  const legendColumnMinPx = useMemo(() => {
+    const longest = Math.max(0, ...groups.map((group) => group.label.length))
+    return Math.min(260, Math.max(70, longest * 6.5 + 24))
+  }, [groups])
+
+  // Plotly's own legend (used everywhere else on this page) wraps
+  // unpredictably once a dimension has many long group names (country's 8),
+  // landing anywhere from one overflowing scrollable column to ragged rows
+  // depending on the card's rendered width. A plain HTML legend rendered
+  // above the chart (built from `chart.trends` below, CSS grid, fixed at 4
+  // columns) sidesteps that entirely, so the Plotly legend is just off here.
+  const groupAgeTrendLayout = useMemo(
+    () =>
+      baseLayout({
+        showlegend: false,
+        xaxis: { title: { text: 'Subject age (years)' }, zeroline: false },
+        yaxis: { title: { text: 'Selected processing level' }, dtick: 1, rangemode: 'tozero' },
+        margin: { l: 48, r: 12, t: 12, b: 44 },
+      }),
+    [],
+  )
+
   // One histogram card per collection × group combination, each a single
   // trace — never overlaid or grouped with another group's bars. Group sample
   // sizes can differ a lot (e.g. 15 Female vs. 2 Non-binary participants), so
@@ -321,6 +471,84 @@ function BreakdownView({ dimensionSlug, dimensionLabel, onSignOut }) {
               ))}
             </div>
           </section>
+
+          {dimensionSlug === 'age' && ageScatterCharts.length > 0 ? (
+            <section className="analytics-section">
+              <h2 className="admin-detail-subtitle">Selected level vs. age</h2>
+              <p className="home-lead analytics-hint">
+                Every ranking plotted individually — age on the x-axis, selected processing level on
+                the y-axis — instead of bucketed into the age ranges above, so a trend within a range
+                isn&apos;t hidden by the bucketing. The line is whichever of a linear, polynomial, or
+                exponential fit explains the data best (highest R²).
+              </p>
+              <div className="analytics-histogram-grid">
+                {ageScatterCharts.map((chart) => (
+                  <div key={chart.key} className="analytics-plot-card">
+                    <h3 className="analytics-plot-title">{chart.title}</h3>
+                    {chart.data[0].x.length > 0 ? (
+                      <>
+                        <PlotlyChart data={chart.data} layout={ageScatterLayout} style={{ height: 300 }} />
+                        {chart.trend ? (
+                          <p className="analytics-trend-caption">
+                            Best fit: {chart.trend.model} (R² = {chart.trend.r2.toFixed(3)}) &mdash; {chart.trend.equation}
+                          </p>
+                        ) : null}
+                      </>
+                    ) : (
+                      <Alert severity="info">No ranking data for this filter.</Alert>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {dimensionSlug !== 'age' && groupAgeTrendCharts.length > 0 ? (
+            <section className="analytics-section">
+              <h2 className="admin-detail-subtitle">Selected level vs. age, by {dimensionLabel.toLowerCase()}</h2>
+              <p className="home-lead analytics-hint">
+                Every ranking plotted individually — age on the x-axis, selected processing level on
+                the y-axis — split by {dimensionLabel.toLowerCase()}, each with its own best-fit line
+                (whichever of linear, polynomial, or exponential explains that group&apos;s data best,
+                by R²).
+              </p>
+              <div className="analytics-histogram-grid">
+                {groupAgeTrendCharts.map((chart) => (
+                  <div key={chart.key} className="analytics-plot-card">
+                    <h3 className="analytics-plot-title">{chart.title}</h3>
+                    {chart.data.length > 0 ? (
+                      <>
+                        {chart.trends.length > 0 ? (
+                          <div
+                            className="analytics-age-legend"
+                            style={{ '--legend-col-min': `${legendColumnMinPx}px` }}
+                          >
+                            {chart.trends.map((trend) => (
+                              <span key={trend.key} className="analytics-age-legend-item">
+                                <span className="analytics-age-legend-dot" style={{ background: trend.color }} />
+                                {trend.label}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        <PlotlyChart data={chart.data} layout={groupAgeTrendLayout} style={{ height: 320 }} />
+                        <ul className="analytics-trend-list">
+                          {chart.trends.map((trend) => (
+                            <li key={trend.key} style={{ color: trend.color }}>
+                              <strong>{trend.label}:</strong> {trend.model} (R² = {trend.r2.toFixed(3)})
+                              &mdash; {trend.equation}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : (
+                      <Alert severity="info">No ranking data for this filter.</Alert>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           <section className="analytics-section">
             <h2 className="admin-detail-subtitle">Realism vs. favorite by image, by {dimensionLabel.toLowerCase()}</h2>

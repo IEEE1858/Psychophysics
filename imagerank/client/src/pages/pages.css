@@ -1061,6 +1061,60 @@
   color: #1d3557;
 }
 
+.analytics-trend-caption {
+  margin: 6px 0 0;
+  font-size: 0.74rem;
+  color: #6a7280;
+}
+
+.analytics-trend-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 0.74rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Plain HTML legend above an age-trend chart, 4 to a row regardless of card
+   width — Plotly's own legend wraps unpredictably once a dimension has many
+   long group names (e.g. country). */
+.analytics-age-legend {
+  display: grid;
+  /* auto-fit collapses unused column tracks and lets the remaining ones
+     stretch via the 1fr max, so a single group (e.g. lighting) spans the
+     full row instead of being squeezed into one rigid slice and clipped,
+     while still wrapping to more rows once there isn't room for another
+     column. --legend-col-min is set per page (JS) from that page's own
+     longest group label, so short labels (gender) pack several per row
+     instead of each claiming a column sized for the longest label on some
+     other page. The item's own overflow/ellipsis below still catches the
+     rare label too long even for a full-width row (the "No because of
+     correction..." vision-status answer). */
+  grid-template-columns: repeat(auto-fit, minmax(var(--legend-col-min, 150px), 1fr));
+  gap: 4px 12px;
+  margin-bottom: 8px;
+  font-size: 0.72rem;
+  color: #455168;
+}
+
+.analytics-age-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.analytics-age-legend-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
 .analytics-generated {
   margin: 0;
   font-size: 0.76rem;

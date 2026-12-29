@@ -108,4 +108,146 @@ function holmAdjust(pValues) {
   return adjusted;
 }
 
-module.exports = { summarize, welchPValue, holmAdjust };
+// --- Trendline fitting (age-vs-level scatter plots) -------------------------
+// Fits linear, quadratic ("polynomial"), and exponential models to a set of
+// (x, y) points and keeps whichever best explains the data by R², for the
+// age-vs-selected-level scatter plots. Points are plain {x, y} pairs.
+
+function meanOf(values) {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+// Gaussian elimination with partial pivoting for a small (n<=3) system.
+// `matrix` is n rows of n coefficients; `vector` is the n right-hand sides.
+// Returns null if the system is singular (e.g. every x is identical).
+function solveLinearSystem(matrix, vector) {
+  const n = vector.length;
+  const a = matrix.map((row, i) => [...row, vector[i]]);
+
+  for (let col = 0; col < n; col++) {
+    let pivotRow = col;
+    for (let row = col + 1; row < n; row++) {
+      if (Math.abs(a[row][col]) > Math.abs(a[pivotRow][col])) pivotRow = row;
+    }
+    if (Math.abs(a[pivotRow][col]) < 1e-10) return null;
+    [a[col], a[pivotRow]] = [a[pivotRow], a[col]];
+
+    for (let row = col + 1; row < n; row++) {
+      const factor = a[row][col] / a[col][col];
+      for (let k = col; k <= n; k++) a[row][k] -= factor * a[col][k];
+    }
+  }
+
+  const solution = new Array(n).fill(0);
+  for (let row = n - 1; row >= 0; row--) {
+    let sum = a[row][n];
+    for (let col = row + 1; col < n; col++) sum -= a[row][col] * solution[col];
+    solution[row] = sum / a[row][row];
+  }
+  return solution;
+}
+
+// Coefficient of determination for `predict` against the actual points. Null
+// when every y is identical (R² is undefined, not just zero, there).
+function r2For(points, predict) {
+  const yMean = meanOf(points.map((p) => p.y));
+  let ssRes = 0;
+  let ssTot = 0;
+  for (const { x, y } of points) {
+    ssRes += (y - predict(x)) ** 2;
+    ssTot += (y - yMean) ** 2;
+  }
+  return ssTot === 0 ? null : 1 - ssRes / ssTot;
+}
+
+function fitLinear(points) {
+  const n = points.length;
+  let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+  for (const { x, y } of points) {
+    sumX += x;
+    sumY += y;
+    sumXY += x * y;
+    sumXX += x * x;
+  }
+  const denom = n * sumXX - sumX * sumX;
+  if (Math.abs(denom) < 1e-10) return null;
+  const slope = (n * sumXY - sumX * sumY) / denom;
+  const intercept = (sumY - slope * sumX) / n;
+  const predict = (x) => intercept + slope * x;
+  const r2 = r2For(points, predict);
+  if (r2 == null) return null;
+  return { model: "linear", r2, equation: `y = ${slope.toFixed(4)}x + ${intercept.toFixed(3)}`, predict };
+}
+
+// Degree-2 polynomial (the usual default for a "polynomial trendline").
+function fitQuadratic(points) {
+  if (points.length < 4) return null; // need more points than free parameters
+  let Sx = 0, Sx2 = 0, Sx3 = 0, Sx4 = 0, Sy = 0, Sxy = 0, Sx2y = 0;
+  for (const { x, y } of points) {
+    const x2 = x * x;
+    Sx += x;
+    Sx2 += x2;
+    Sx3 += x2 * x;
+    Sx4 += x2 * x2;
+    Sy += y;
+    Sxy += x * y;
+    Sx2y += x2 * y;
+  }
+  const n = points.length;
+  const solution = solveLinearSystem(
+    [
+      [n, Sx, Sx2],
+      [Sx, Sx2, Sx3],
+      [Sx2, Sx3, Sx4],
+    ],
+    [Sy, Sxy, Sx2y],
+  );
+  if (!solution) return null;
+  const [a, b, c] = solution;
+  const predict = (x) => a + b * x + c * x * x;
+  const r2 = r2For(points, predict);
+  if (r2 == null) return null;
+  return { model: "polynomial", r2, equation: `y = ${c.toFixed(5)}x² + ${b.toFixed(4)}x + ${a.toFixed(3)}`, predict };
+}
+
+// y = a * e^(b*x), fit by linearizing ln(y) = ln(a) + b*x over the points
+// where y > 0 (ln(0) is undefined, and a selected level of 0 is common). The
+// fit only uses those points, but R² is then scored against every point,
+// zeros included, so it's judged on the same basis as the other models.
+function fitExponential(points) {
+  const positive = points.filter((p) => p.y > 0);
+  if (positive.length < 2) return null;
+  const logFit = fitLinear(positive.map((p) => ({ x: p.x, y: Math.log(p.y) })));
+  if (!logFit) return null;
+  const b = logFit.predict(1) - logFit.predict(0);
+  const a = Math.exp(logFit.predict(0));
+  const predict = (x) => a * Math.exp(b * x);
+  const r2 = r2For(points, predict);
+  if (r2 == null) return null;
+  return { model: "exponential", r2, equation: `y = ${a.toFixed(3)} · e^(${b.toFixed(4)}x)`, predict };
+}
+
+// Fits all three models to the same points and keeps whichever has the
+// highest R². Returns null if there's too little data, or every candidate
+// was singular. `curve` samples the winning model across the data's x range,
+// ready to draw as a line.
+function bestTrend(points) {
+  if (points.length < 2) return null;
+  const candidates = [fitLinear(points), fitQuadratic(points), fitExponential(points)].filter(Boolean);
+  if (candidates.length === 0) return null;
+
+  const best = candidates.reduce((top, candidate) => (candidate.r2 > top.r2 ? candidate : top));
+
+  const xs = points.map((p) => p.x);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const steps = 40;
+  const curve = Array.from({ length: steps + 1 }, (_, i) => {
+    const x = minX + ((maxX - minX) * i) / steps;
+    return { x, y: best.predict(x) };
+  });
+
+  return { model: best.model, r2: best.r2, equation: best.equation, curve };
+}
+
+module.exports = { summarize, welchPValue, holmAdjust, bestTrend };

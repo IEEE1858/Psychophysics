@@ -45,7 +45,7 @@ const {
   buildGoogleAuthUrl,
   exchangeCodeForProfile,
 } = require("./auth");
-const { summarize, welchPValue, holmAdjust } = require("./stats");
+const { summarize, welchPValue, holmAdjust, bestTrend } = require("./stats");
 
 const app = express();
 
@@ -923,6 +923,19 @@ function buildDimensionBreakdown(rows, dimensionKey) {
       const collectionRows = groupRows.filter((row) => row.collection_id === id);
       const favoriteLevels = collectionRows.map((row) => row.favorite_level).filter((v) => v != null);
       const realismLevels = collectionRows.map((row) => row.most_realistic_level).filter((v) => v != null);
+
+      // Same age-vs-level view as the age page's own 4 plots, but scoped to
+      // this one group (e.g. just Female, or just Germany) — so every
+      // breakdown page can show its groups' age trends, each with its own
+      // best-fit curve, the way the box plots already show its groups side
+      // by side.
+      const favoriteAgePoints = collectionRows
+        .filter((row) => row.age != null && row.favorite_level != null)
+        .map((row) => ({ x: row.age, y: row.favorite_level }));
+      const realismAgePoints = collectionRows
+        .filter((row) => row.age != null && row.most_realistic_level != null)
+        .map((row) => ({ x: row.age, y: row.most_realistic_level }));
+
       return {
         id,
         label,
@@ -930,6 +943,10 @@ function buildDimensionBreakdown(rows, dimensionKey) {
         realism: summarize(realismLevels),
         favoriteLevels,
         realismLevels,
+        favoriteAgePoints,
+        favoriteTrend: bestTrend(favoriteAgePoints),
+        realismAgePoints,
+        realismTrend: bestTrend(realismAgePoints),
       };
     });
     return {
@@ -949,7 +966,37 @@ function buildDimensionBreakdown(rows, dimensionKey) {
     }))
   );
 
-  return { dimension: dimensionKey, label: dimension.label, groups, significance };
+  // The age page's box plots group subjects into age ranges, which hides any
+  // finer-grained trend within a range. As a complement, give the age page
+  // raw (age, selected level) pairs per collection — un-bucketed — so it can
+  // also plot level directly against age (issue: age-vs-level scatter), plus
+  // a best-fit trendline (linear/polynomial/exponential, picked by R²) for
+  // the favorite and realism series.
+  const ageScatter =
+    dimensionKey === "age"
+      ? COLLECTIONS.map(({ id, label }) => {
+          const points = rows
+            .filter((row) => row.collection_id === id && row.age != null)
+            .map((row) => ({
+              age: row.age,
+              favorite: row.favorite_level,
+              realism: row.most_realistic_level,
+            }));
+          return {
+            id,
+            label,
+            points,
+            favoriteTrend: bestTrend(
+              points.filter((p) => p.favorite != null).map((p) => ({ x: p.age, y: p.favorite })),
+            ),
+            realismTrend: bestTrend(
+              points.filter((p) => p.realism != null).map((p) => ({ x: p.age, y: p.realism })),
+            ),
+          };
+        })
+      : undefined;
+
+  return { dimension: dimensionKey, label: dimension.label, groups, significance, ageScatter };
 }
 
 // A group needs this many participants before it is compared with others.
