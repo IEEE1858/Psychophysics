@@ -3,7 +3,7 @@
 // hand-rolled scrypt hashing in db.js — no jsonwebtoken), and Google sign-in
 // uses the server-side authorization-code flow with Node's global fetch (no
 // google-auth-library).
-const { createHmac, randomBytes, timingSafeEqual } = require("node:crypto");
+const { createHash, createHmac, randomBytes, timingSafeEqual } = require("node:crypto");
 
 // Signing secret for session + OAuth-state tokens. Required in production; in
 // dev we fall back to an ephemeral random secret so `npm run dev` works without
@@ -99,6 +99,30 @@ function requireAuth(req, res, next) {
   next();
 }
 
+// --- Participant tokens -------------------------------------------------------
+
+// Participant ids are sequential, so knowing one proves nothing. Each new
+// participant also gets a random token, which the browser sends back in the
+// X-Participant-Token header. Only its hash is stored; a plain SHA-256 is enough
+// for a 256-bit random value, unlike a password.
+function createParticipantToken() {
+  return randomBytes(32).toString("base64url");
+}
+
+function hashParticipantToken(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function participantTokenMatches(token, storedHash) {
+  if (!token || !storedHash) {
+    return false;
+  }
+  return timingSafeEqual(
+    Buffer.from(hashParticipantToken(token), "hex"),
+    Buffer.from(storedHash, "hex"),
+  );
+}
+
 // --- Google OAuth -----------------------------------------------------------
 
 function googleConfigured() {
@@ -178,6 +202,10 @@ async function exchangeCodeForProfile(code) {
 
 module.exports = {
   signToken,
+  accountIdFromRequest,
+  createParticipantToken,
+  hashParticipantToken,
+  participantTokenMatches,
   optionalAuth,
   requireAuth,
   googleConfigured,

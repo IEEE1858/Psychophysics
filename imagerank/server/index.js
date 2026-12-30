@@ -7,7 +7,8 @@ const {
   markParticipantComplete,
   setContactPreferences,
   listContactInterest,
-  participantExists,
+  saveParticipantTokenHash,
+  getParticipantAccess,
   recordRanking,
   getParticipantWithRankings,
   getAverageGradingMs,
@@ -37,6 +38,10 @@ const {
 } = require("./db");
 const {
   signToken,
+  accountIdFromRequest,
+  createParticipantToken,
+  hashParticipantToken,
+  participantTokenMatches,
   optionalAuth,
   requireAuth,
   googleConfigured,
@@ -335,8 +340,37 @@ app.use(
   },
 );
 
-// Create a participant from the demographics questionnaire. Returns the new id,
-// which the client sends back with each image ranking.
+// Whether this request may read or change a participant: it carries either the
+// token issued when that participant was created, or a session for the account
+// that owns it.
+function canAccessParticipant(req, participantId) {
+  const access = Number.isInteger(participantId) ? getParticipantAccess(participantId) : null;
+  if (!access) {
+    return false;
+  }
+  if (participantTokenMatches(req.get("x-participant-token"), access.token_hash)) {
+    return true;
+  }
+  const accountId = accountIdFromRequest(req);
+  return accountId != null && access.account_id === accountId;
+}
+
+// An unknown id gets the same answer as someone else's, so ids can't be probed.
+function denyParticipant(res) {
+  return res.status(401).json({ error: "Not authorized for this participant." });
+}
+
+// Gates the /api/participants/:id routes.
+function requireParticipant(req, res, next) {
+  if (!canAccessParticipant(req, Number(req.params.id))) {
+    return denyParticipant(res);
+  }
+  next();
+}
+
+// Create a participant from the demographics questionnaire. Returns the new id
+// and the token that proves ownership of it; the client sends both back with
+// each image ranking.
 app.post("/api/participants", optionalAuth, (req, res) => {
   const demographics = req.body || {};
 
@@ -357,20 +391,60 @@ app.post("/api/participants", optionalAuth, (req, res) => {
       accountId,
       req.ip,
     );
-    res.status(201).json({ participantId });
+    const participantToken = createParticipantToken();
+    saveParticipantTokenHash(participantId, hashParticipantToken(participantToken));
+    res.status(201).json({ participantId, participantToken });
   } catch (error) {
     console.error("Failed to create participant", error);
     res.status(500).json({ error: "Failed to save demographics." });
   }
 });
 
-function parseLevel(value) {
-  return value == null || value === "" ? null : Number(value);
+// Check a submitted ranking against the image library, returning what is wrong
+// with it or null. If S3 can't be reached the levels are still checked against
+// the submitted maximum, rather than losing a real participant's answer.
+async function findRankingProblem(ranking) {
+  const { collectionId, imageId, maxLevel } = ranking;
+  if (!COLLECTIONS.some((collection) => collection.id === collectionId)) {
+    return "Unknown collectionId.";
+  }
+  if (typeof imageId !== "string" || imageId.length > 200) {
+    return "Unknown imageId.";
+  }
+
+  const library = await getLibrary().catch(() => null);
+  if (library) {
+    const image = library.collections
+      .find((collection) => collection.id === collectionId)
+      .images.find((candidate) => candidate.id === imageId);
+    if (!image) {
+      return "Unknown imageId.";
+    }
+    if (maxLevel !== image.maxLevel) {
+      return "maxLevel does not match this image.";
+    }
+  }
+
+  const isLevel = (value) => Number.isInteger(value) && value >= 0 && value <= maxLevel;
+  if (!Number.isInteger(maxLevel) || maxLevel > 100 || !isLevel(ranking.furthestVisitedLevel)) {
+    return "maxLevel and furthestVisitedLevel must be valid levels.";
+  }
+  for (const field of ["mostRealisticLevel", "favoriteLevel"]) {
+    if (ranking[field] != null && !isLevel(ranking[field])) {
+      return `${field} must be a valid level.`;
+    }
+  }
+  for (const field of ["gradingMs", "idleMs", "maxZoomScale", "maxZoomPct"]) {
+    if (ranking[field] != null && !(Number.isFinite(ranking[field]) && ranking[field] >= 0)) {
+      return `${field} must be a non-negative number.`;
+    }
+  }
+  return null;
 }
 
 // Record one image's ranking: the processing level judged most realistic and
 // favorite, how far the participant browsed, and how long they spent.
-app.post("/api/rankings", (req, res) => {
+app.post("/api/rankings", async (req, res) => {
   const {
     participantId,
     collectionId,
@@ -390,29 +464,35 @@ app.post("/api/rankings", (req, res) => {
     return res.status(400).json({ error: "participantId, collectionId and imageId are required." });
   }
 
-  if (!participantExists(Number(participantId))) {
-    return res.status(404).json({ error: "Unknown participantId." });
+  if (!canAccessParticipant(req, Number(participantId))) {
+    return denyParticipant(res);
   }
 
   if (maxLevel == null || furthestVisitedLevel == null) {
     return res.status(400).json({ error: "maxLevel and furthestVisitedLevel are required." });
   }
 
+  const ranking = {
+    participantId,
+    collectionId,
+    imageId,
+    maxLevel,
+    furthestVisitedLevel,
+    mostRealisticLevel,
+    favoriteLevel,
+    gradingMs,
+    idleMs,
+    maxZoomScale,
+    maxZoomPct,
+    reRank: Boolean(reRank),
+  };
+  const problem = await findRankingProblem(ranking);
+  if (problem) {
+    return res.status(400).json({ error: problem });
+  }
+
   try {
-    recordRanking({
-      participantId,
-      collectionId,
-      imageId,
-      maxLevel: Number(maxLevel),
-      furthestVisitedLevel: Number(furthestVisitedLevel),
-      mostRealisticLevel: parseLevel(mostRealisticLevel),
-      favoriteLevel: parseLevel(favoriteLevel),
-      gradingMs: parseLevel(gradingMs),
-      idleMs: parseLevel(idleMs),
-      maxZoomScale: parseLevel(maxZoomScale),
-      maxZoomPct: parseLevel(maxZoomPct),
-      reRank: Boolean(reRank),
-    });
+    recordRanking(ranking);
     res.status(201).json({ ok: true });
   } catch (error) {
     console.error("Failed to record ranking", error);
@@ -431,7 +511,7 @@ const RESUMABLE_PARTICIPANT_FIELDS = [
 
 // Retrieve a single participant and their rankings. Used to resume a session
 // (restore progress) and to prefill the "edit demographics" form.
-app.get("/api/participants/:id", (req, res) => {
+app.get("/api/participants/:id", requireParticipant, (req, res) => {
   const record = getParticipantWithRankings(Number(req.params.id));
   if (!record) {
     return res.status(404).json({ error: "Participant not found." });
@@ -445,11 +525,8 @@ app.get("/api/participants/:id", (req, res) => {
 });
 
 // Update an existing participant's demographics (edit demographics flow).
-app.put("/api/participants/:id", (req, res) => {
+app.put("/api/participants/:id", requireParticipant, (req, res) => {
   const id = Number(req.params.id);
-  if (!participantExists(id)) {
-    return res.status(404).json({ error: "Participant not found." });
-  }
   try {
     updateParticipant(id, req.body || {});
     res.json({ ok: true });
@@ -460,11 +537,8 @@ app.put("/api/participants/:id", (req, res) => {
 });
 
 // Mark the study as completed for this participant. Unmarked rows are partial.
-app.post("/api/participants/:id/complete", (req, res) => {
+app.post("/api/participants/:id/complete", requireParticipant, (req, res) => {
   const id = Number(req.params.id);
-  if (!participantExists(id)) {
-    return res.status(404).json({ error: "Participant not found." });
-  }
   try {
     markParticipantComplete(id);
     res.json({ ok: true });
@@ -478,11 +552,8 @@ app.post("/api/participants/:id/complete", (req, res) => {
 // or withdraw either (issue #45). Sent from the completion screen; the address
 // is stored apart from the demographics email so each opt-in stays an explicit,
 // revocable choice.
-app.post("/api/participants/:id/contact-preferences", (req, res) => {
+app.post("/api/participants/:id/contact-preferences", requireParticipant, (req, res) => {
   const id = Number(req.params.id);
-  if (!participantExists(id)) {
-    return res.status(404).json({ error: "Participant not found." });
-  }
 
   const results = Boolean(req.body?.results);
   const futureStudies = Boolean(req.body?.futureStudies);
@@ -562,8 +633,9 @@ function authResponse(account) {
   };
 }
 
-// Create an account with an email + password, adopting any prior anonymous
-// participation on that email (issue #31).
+// Create an account with an email + password. Earlier participation under the
+// same email is not adopted, because nothing here proves the address is theirs;
+// a session in progress in this browser is attached through /api/auth/link.
 app.post("/api/auth/register", (req, res) => {
   const email = String(req.body?.email ?? "").trim();
   const password = String(req.body?.password ?? "");
@@ -582,7 +654,6 @@ app.post("/api/auth/register", (req, res) => {
 
   try {
     const accountId = createAccount({ email, password });
-    linkParticipantsByEmail(accountId, email);
     res.status(201).json(authResponse(getAccountById(accountId)));
   } catch (error) {
     console.error("Failed to register account", error);
@@ -615,11 +686,13 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
 });
 
 // Attach an in-progress anonymous participant (created before sign-in) to the
-// signed-in account, so their current session is saved under the account.
+// signed-in account, so their current session is saved under the account. Needs
+// the participant's token as well as the session: being signed in doesn't make
+// someone else's participant yours.
 app.post("/api/auth/link", requireAuth, (req, res) => {
   const participantId = Number(req.body?.participantId);
-  if (!Number.isFinite(participantId) || !participantExists(participantId)) {
-    return res.status(404).json({ error: "Unknown participantId." });
+  if (!canAccessParticipant(req, participantId)) {
+    return denyParticipant(res);
   }
   try {
     setParticipantAccount(participantId, req.accountId);
@@ -656,6 +729,9 @@ app.get("/api/auth/google/callback", async (req, res) => {
     let account = getAccountByGoogleSub(profile.sub);
     if (!account) {
       account = getAccountByEmail(profile.email);
+      if (account && !profile.emailVerified) {
+        throw new Error("Google has not verified this email; refusing to join an existing account.");
+      }
       if (account) {
         // Existing (password) account on this email — link Google to it.
         attachGoogleToAccount(account.id, profile.sub);
@@ -669,7 +745,12 @@ app.get("/api/auth/google/callback", async (req, res) => {
       }
     }
 
-    linkParticipantsByEmail(account.id, profile.email);
+    // Adopt earlier participation under this email only when Google vouches for the
+    // address, and never into an account that also has a password: whoever set that
+    // password was not asked to prove the address was theirs.
+    if (profile.emailVerified && !account.password_hash) {
+      linkParticipantsByEmail(account.id, profile.email);
+    }
     res.redirect(`/auth/complete#token=${encodeURIComponent(signToken(account.id))}`);
   } catch (error) {
     console.error("Google sign-in failed", error);

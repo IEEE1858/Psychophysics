@@ -5,6 +5,7 @@ import Button from '@mui/material/Button'
 import Checkbox from '@mui/material/Checkbox'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import TextField from '@mui/material/TextField'
+import { participantHeaders } from '../lib/auth'
 import { useT } from '../lib/i18n'
 import '../pages/pages.css'
 
@@ -65,7 +66,9 @@ function ContactPrefs({
     setNotice('')
     const payload = { ...next, email: next.results || next.futureStudies ? email.trim() : '' }
     try {
-      await axios.post(`/api/participants/${participantId}/contact-preferences`, payload)
+      await axios.post(`/api/participants/${participantId}/contact-preferences`, payload, {
+        headers: participantHeaders(),
+      })
       setSaved({ ...next, email: payload.email })
       setNotice(describe(next, t))
     } catch (requestError) {

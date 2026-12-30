@@ -17,6 +17,7 @@ import {
   setStudyPosition,
   setTourSeen,
 } from './lib/session'
+import { endDeniedSession, participantHeaders } from './lib/auth'
 import { buildPlaylist, DEFAULT_AVG_GRADING_MS } from './lib/playlist'
 import StudyTour from './components/StudyTour'
 import ImageInfoButton from './components/ImageInfo'
@@ -171,10 +172,22 @@ function App() {
       try {
         const [libraryResponse, participantResponse, statsResponse, countsResponse] = await Promise.all([
           axios.get('/api/library'),
-          axios.get(`/api/participants/${participantId}`).catch(() => null),
+          axios
+            .get(`/api/participants/${participantId}`, { headers: participantHeaders() })
+            .catch((error) => error.response ?? null),
           axios.get('/api/stats/avg-grading-ms').catch(() => null),
           axios.get('/api/stats/collection-counts').catch(() => null),
         ])
+
+        // Nothing ranked under this participant would be saved, so stop here
+        // rather than let them work through the study for nothing.
+        if (participantResponse?.status === 401) {
+          // Unless the session has already been replaced while this was loading.
+          if (getParticipantId() === participantId) {
+            navigate(endDeniedSession(), { replace: true })
+          }
+          return
+        }
 
         const libraryData = libraryResponse.data
         setLibrary(libraryData)
@@ -424,8 +437,9 @@ function App() {
     setTourSeen()
   }
 
-  // The per-navigation submit covers in-app moves; this beacon captures the
-  // image still on screen if the participant closes or refreshes the tab.
+  // The per-navigation submit covers in-app moves; this captures the image still
+  // on screen if the participant closes or refreshes the tab. keepalive lets the
+  // request outlive the page, as sendBeacon does, but can carry headers.
   useEffect(() => {
     function handleBeforeUnload() {
       const participantId = participantIdRef.current
@@ -453,7 +467,12 @@ function App() {
         reRank: isReRank,
       }
 
-      navigator.sendBeacon('/api/rankings', new Blob([JSON.stringify(payload)], { type: 'application/json' }))
+      fetch('/api/rankings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...participantHeaders() },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => {})
     }
 
     window.addEventListener('beforeunload', handleBeforeUnload)
@@ -727,7 +746,7 @@ function App() {
       reRank: isReRank,
     }
 
-    axios.post('/api/rankings', payload).catch((error) => {
+    axios.post('/api/rankings', payload, { headers: participantHeaders() }).catch((error) => {
       console.error('Failed to submit ranking', error)
     })
   }
@@ -791,7 +810,8 @@ function App() {
     submitActiveRanking()
     const participantId = participantIdRef.current
     if (participantId) {
-      axios.post(`/api/participants/${participantId}/complete`).catch((error) => {
+      const options = { headers: participantHeaders() }
+      axios.post(`/api/participants/${participantId}/complete`, null, options).catch((error) => {
         console.error('Failed to mark study complete', error)
       })
     }

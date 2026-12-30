@@ -2,6 +2,7 @@
 // survives tab closes and browser restarts, so a participant who returns later
 // resumes the same session (same participantId, demographics, and position).
 const PARTICIPANT_KEY = 'participantId'
+const PARTICIPANT_TOKEN_KEY = 'participantToken'
 const DEMOGRAPHICS_KEY = 'demographics'
 const POSITION_KEY = 'studyPosition'
 const PLAYLIST_KEY = 'studyPlaylist'
@@ -11,8 +12,28 @@ export function getParticipantId() {
   return localStorage.getItem(PARTICIPANT_KEY)
 }
 
-export function setParticipantId(id) {
+// Proves to the server that this browser created the participant.
+export function getParticipantToken() {
+  return localStorage.getItem(PARTICIPANT_TOKEN_KEY)
+}
+
+// The token is absent when the participant was resumed by signing in; the
+// account's own session is the proof in that case.
+export function setParticipantSession(id, token) {
   localStorage.setItem(PARTICIPANT_KEY, String(id))
+  if (token) {
+    localStorage.setItem(PARTICIPANT_TOKEN_KEY, token)
+  } else {
+    localStorage.removeItem(PARTICIPANT_TOKEN_KEY)
+  }
+}
+
+// Forget the participant and their place in the study, but keep the stored
+// demographics so the form can be prefilled when they start again.
+export function clearParticipantSession() {
+  localStorage.removeItem(PARTICIPANT_KEY)
+  localStorage.removeItem(PARTICIPANT_TOKEN_KEY)
+  clearStudyPlaylist()
 }
 
 export function hasSession() {
