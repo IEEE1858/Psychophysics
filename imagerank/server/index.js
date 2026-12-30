@@ -36,6 +36,7 @@ const {
   setParticipantAccount,
   getLatestParticipantForAccount,
 } = require("./db");
+const { createLimiter, createSignInGuard, addressKey, tooManyAttempts } = require("./rateLimit");
 const {
   signToken,
   accountIdFromRequest,
@@ -623,6 +624,14 @@ app.get("/api/export.csv", requireAdmin, (_req, res) => {
 
 const MIN_PASSWORD_LENGTH = 8;
 
+// The address limits are the looser ones because a lab or classroom can share one
+// address. Participant and admin sign-ins are counted separately, so failures on
+// one can't lock anybody out of the other.
+const SIGN_IN_LIMITS = { perAddress: 30, perName: 10, windowMs: 15 * 60 * 1000 };
+const participantSignIns = createSignInGuard(SIGN_IN_LIMITS);
+const adminSignIns = createSignInGuard(SIGN_IN_LIMITS);
+const registrations = createLimiter({ limit: 20, windowMs: 60 * 60 * 1000 });
+
 // Build the standard sign-in response: a session token, the safe public account
 // fields, and the participant row this account should resume into (if any).
 function authResponse(account) {
@@ -637,6 +646,14 @@ function authResponse(account) {
 // same email is not adopted, because nothing here proves the address is theirs;
 // a session in progress in this browser is attached through /api/auth/link.
 app.post("/api/auth/register", (req, res) => {
+  // Every attempt counts, because a refusal reveals whether an email has an account.
+  const address = addressKey(req.ip);
+  const wait = registrations.retryAfter(address);
+  if (wait) {
+    return tooManyAttempts(res, wait);
+  }
+  registrations.hit(address);
+
   const email = String(req.body?.email ?? "").trim();
   const password = String(req.body?.password ?? "");
 
@@ -666,10 +683,17 @@ app.post("/api/auth/login", (req, res) => {
   const email = String(req.body?.email ?? "").trim();
   const password = String(req.body?.password ?? "");
 
+  const wait = participantSignIns.retryAfter(req.ip, email);
+  if (wait) {
+    return tooManyAttempts(res, wait);
+  }
+
   const account = verifyAccountPassword(email, password);
   if (!account) {
+    participantSignIns.failed(req.ip, email);
     return res.status(401).json({ error: "Incorrect email or password." });
   }
+  participantSignIns.succeeded(email);
   res.json(authResponse(account));
 });
 
@@ -770,10 +794,16 @@ function requireAdmin(req, res, next) {
     const username = separatorIndex === -1 ? decoded : decoded.slice(0, separatorIndex);
     const password = separatorIndex === -1 ? "" : decoded.slice(separatorIndex + 1);
 
+    const wait = adminSignIns.retryAfter(req.ip, username);
+    if (wait) {
+      return tooManyAttempts(res, wait);
+    }
     if (verifyAdmin(username, password)) {
+      adminSignIns.succeeded(username);
       req.adminUsername = username;
       return next();
     }
+    adminSignIns.failed(req.ip, username);
   }
 
   // Deliberately omit the `WWW-Authenticate: Basic` header. The admin UI has its

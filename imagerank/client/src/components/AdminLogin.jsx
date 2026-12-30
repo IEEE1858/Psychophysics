@@ -25,6 +25,8 @@ function AdminLogin({ onAuthenticated }) {
     } catch (requestError) {
       if (requestError.response?.status === 401) {
         setError('Invalid username or password.')
+      } else if (requestError.response?.status === 429) {
+        setError(requestError.response.data.error)
       } else {
         setError('Could not reach the server. Please try again.')
       }

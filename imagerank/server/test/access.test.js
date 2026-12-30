@@ -1,4 +1,4 @@
-// Access rules for participant records. Runs the real server against a throwaway
+// Access rules for participant records, and limits on repeated sign-in attempts. Runs the real server against a throwaway
 // database, with no usable AWS credentials, so nothing outside is touched.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
+const { addressKey, createLimiter } = require("../rateLimit");
 
 const PORT = 5099;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -14,10 +15,13 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "imagerank-test-"));
 const DB_PATH = path.join(dir, "test.db");
 let server;
 
-async function call(method, url, { body, token, session } = {}) {
+// `ip` stands in for the client address that Apache reports in production.
+async function call(method, url, { body, token, session, ip, basic } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers["X-Participant-Token"] = token;
   if (session) headers.Authorization = `Bearer ${session}`;
+  if (basic) headers.Authorization = `Basic ${Buffer.from(basic).toString("base64")}`;
+  if (ip) headers["X-Forwarded-For"] = ip;
   const response = await fetch(BASE + url, {
     method,
     headers,
@@ -30,7 +34,7 @@ async function call(method, url, { body, token, session } = {}) {
   } catch {
     // not JSON (the CSV export)
   }
-  return { status: response.status, data };
+  return { status: response.status, data, retryAfter: response.headers.get("retry-after") };
 }
 
 const DEMOGRAPHICS = { age: 40, gender: "female", email: "owner@example.com" };
@@ -75,6 +79,8 @@ before(async () => {
       PORT: String(PORT),
       DB_PATH,
       AUTH_TOKEN_SECRET: "test-secret",
+      ADMIN_SEED_USERNAME: "admin",
+      ADMIN_SEED_PASSWORD: "admin-test-password",
       AWS_ACCESS_KEY_ID: "invalid",
       AWS_SECRET_ACCESS_KEY: "invalid",
       AWS_ENDPOINT_URL: "http://127.0.0.1:9",
@@ -189,4 +195,79 @@ test("only a hash of the token is stored", async () => {
   db.close();
   assert.match(row.token_hash, /^[0-9a-f]{64}$/);
   assert.notEqual(row.token_hash, token);
+});
+
+const signIn = (email, password, ip) =>
+  call("POST", "/api/auth/login", { body: { email, password }, ip });
+
+test("guessing one account's password is stopped, even from many addresses", async () => {
+  const { account } = await newAccount();
+  for (let i = 0; i < 10; i += 1) {
+    assert.equal((await signIn(account.email, "wrong", `198.51.100.${i}`)).status, 401);
+  }
+  const blocked = await signIn(account.email.toUpperCase(), "test-password", "203.0.113.1");
+  assert.equal(blocked.status, 429);
+  assert.ok(Number(blocked.retryAfter) > 0 && Number(blocked.retryAfter) <= 900);
+  const other = await newAccount();
+  assert.equal((await signIn(other.account.email, "test-password", "203.0.113.1")).status, 200);
+});
+
+test("trying many accounts from one address is stopped", async () => {
+  const { account } = await newAccount();
+  const ip = "192.0.2.10";
+  for (let i = 0; i < 30; i += 1) {
+    assert.equal((await signIn(`nobody${i}@example.com`, "wrong", ip)).status, 401);
+  }
+  assert.equal((await signIn(account.email, "test-password", ip)).status, 429);
+  // A made-up X-Forwarded-For entry ahead of the real address changes nothing.
+  assert.equal((await signIn(account.email, "test-password", `1.2.3.4, ${ip}`)).status, 429);
+  assert.equal((await signIn(account.email, "test-password", "192.0.2.11")).status, 200);
+});
+
+test("signing in clears an account's earlier failures", async () => {
+  const { account } = await newAccount();
+  for (let round = 0; round < 2; round += 1) {
+    for (let i = 0; i < 9; i += 1) {
+      await signIn(account.email, "wrong", `198.51.100.${100 + i}`);
+    }
+    assert.equal((await signIn(account.email, "test-password", "198.51.100.99")).status, 200);
+  }
+});
+
+test("admin sign-in is limited separately", async () => {
+  const me = (password, ip) => call("GET", "/api/admin/me", { basic: `admin:${password}`, ip });
+  for (let i = 0; i < 40; i += 1) {
+    assert.equal((await me("admin-test-password", "192.0.2.20")).status, 200);
+  }
+  for (let i = 0; i < 10; i += 1) {
+    assert.equal((await me("wrong", "192.0.2.21")).status, 401);
+  }
+  assert.equal((await me("admin-test-password", "192.0.2.22")).status, 429);
+});
+
+test("registration is limited per address", async () => {
+  const register = (i, ip) =>
+    call("POST", "/api/auth/register", {
+      body: { email: `bulk${i}@example.com`, password: "test-password" },
+      ip,
+    });
+  for (let i = 0; i < 20; i += 1) {
+    assert.equal((await register(i, "192.0.2.30")).status, 201);
+  }
+  assert.equal((await register(20, "192.0.2.30")).status, 429);
+  assert.equal((await register(20, "192.0.2.31")).status, 201);
+});
+
+test("addresses in one IPv6 /64 count as one", () => {
+  assert.equal(addressKey("2001:db8:0:1::5"), addressKey("2001:0db8::1:aaaa:bbbb:cccc:dddd"));
+  assert.notEqual(addressKey("2001:db8:0:1::5"), addressKey("2001:db8:0:2::5"));
+  assert.equal(addressKey("::ffff:192.0.2.1"), "192.0.2.1");
+});
+
+test("a limit lifts when its window ends", async () => {
+  const limiter = createLimiter({ limit: 1, windowMs: 50 });
+  limiter.hit("a");
+  assert.ok(limiter.retryAfter("a") > 0);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(limiter.retryAfter("a"), 0);
 });

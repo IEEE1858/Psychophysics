@@ -138,7 +138,12 @@ Selected endpoints:
 Everything that reads or changes a participant (`/api/participants/:id/*`, `/api/rankings`,
 `/api/auth/link`) needs proof of ownership: the `participantToken` in an `X-Participant-Token` header,
 or a session for the account that owns the participant. Only a hash of the token is stored, in
-`participant_tokens`. `npm test` in `imagerank/server` covers these rules.
+`participant_tokens`.
+
+Repeated attempts get a `429` (`rateLimit.js`): 10 failed sign-ins per account or 30 per address in
+15 minutes, counted separately for participants and admins, and 20 registrations per address per
+hour. Counts are in memory, so a restart clears them. `npm test` in `imagerank/server` covers the
+access rules and these limits.
 
 ### Database
 
