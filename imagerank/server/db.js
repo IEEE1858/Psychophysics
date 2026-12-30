@@ -360,18 +360,22 @@ function recordRanking(ranking) {
   });
 }
 
-// Average time participants have spent grading a single image, across all
-// recorded rankings. Used to size each new participant's image set to their
-// stated time budget; ignores rows without a usable timing (NULL or <= 0).
-function getAverageGradingMs() {
-  const row = db
-    .prepare(
-      "SELECT AVG(grading_ms) AS avg_ms, COUNT(*) AS sample_count FROM image_rankings WHERE grading_ms IS NOT NULL AND grading_ms > 0"
-    )
-    .get();
+// Typical time participants have spent grading a single image, across all recorded
+// rankings. Used to size each new participant's image set to their time budget;
+// ignores rows without a usable timing (NULL or <= 0). A median, because grading
+// time runs on while a tab sits open: one image left up for days dragged the mean
+// to 26 minutes, which cut new participants down to a single image.
+function getMedianGradingMs() {
+  const times = db
+    .prepare("SELECT grading_ms FROM image_rankings WHERE grading_ms > 0 ORDER BY grading_ms")
+    .all()
+    .map((row) => Number(row.grading_ms));
+  const middle = times.length / 2;
   return {
-    avgMs: row?.avg_ms != null ? Number(row.avg_ms) : null,
-    sampleCount: Number(row?.sample_count ?? 0),
+    medianMs: times.length
+      ? (times[Math.ceil(middle) - 1] + times[Math.floor(middle)]) / 2
+      : null,
+    sampleCount: times.length,
   };
 }
 
@@ -723,7 +727,7 @@ module.exports = {
   getParticipantAccess,
   recordRanking,
   getParticipantWithRankings,
-  getAverageGradingMs,
+  getMedianGradingMs,
   getRankingCountsByCollection,
   exportAll,
   exportRankingsFlat,

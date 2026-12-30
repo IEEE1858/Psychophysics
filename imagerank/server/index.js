@@ -11,7 +11,7 @@ const {
   getParticipantAccess,
   recordRanking,
   getParticipantWithRankings,
-  getAverageGradingMs,
+  getMedianGradingMs,
   getRankingCountsByCollection,
   exportAll,
   exportRankingsFlat,
@@ -308,15 +308,15 @@ app.get("/api/library", async (req, res) => {
 
 // --- Study data collection -------------------------------------------------
 
-// Average time spent grading one image, used by the client to size each
+// Median time spent grading one image, used by the client to size each
 // participant's image set to the time budget they reported. Returns the running
-// average plus the sample size (0 before any timings have been recorded).
-app.get("/api/stats/avg-grading-ms", (_req, res) => {
+// median plus the sample size (0 before any timings have been recorded).
+app.get("/api/stats/median-grading-ms", (_req, res) => {
   try {
-    res.json(getAverageGradingMs());
+    res.json(getMedianGradingMs());
   } catch (error) {
-    console.error("Failed to compute average grading time", error);
-    res.status(500).json({ error: "Failed to compute average grading time." });
+    console.error("Failed to compute median grading time", error);
+    res.status(500).json({ error: "Failed to compute median grading time." });
   }
 });
 

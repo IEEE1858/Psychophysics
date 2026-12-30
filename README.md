@@ -39,7 +39,7 @@ a larger screen rather than contributing data from a phone.
 2. **Demographics** (`/demographics`) — age, gender, vision and color-vision status, country,
    display type, lighting, and **how many minutes the participant has** (15–45).
 3. **Playlist** — the client builds a personal set of images sized to that time budget, using the
-   running average grading time measured across all participants so far. Collections are drawn
+   running median grading time measured across all participants so far. Collections are drawn
    round-robin starting with the least-sampled one, which keeps Sharpness and HDR balanced. Images
    the participant already ranked are excluded, so a returning visitor never sees the same one
    twice.
@@ -126,7 +126,7 @@ Selected endpoints:
 | Endpoint | Notes |
 | -------- | ----- |
 | `GET /api/library` | Collections, images, variants, thumbnails, EXIF |
-| `GET /api/stats/avg-grading-ms`, `/api/stats/collection-counts` | Inputs to playlist sizing and balancing |
+| `GET /api/stats/median-grading-ms`, `/api/stats/collection-counts` | Inputs to playlist sizing and balancing |
 | `POST /api/participants`, `PUT/GET /api/participants/:id` | Demographics; resume a session. Creating one returns a `participantToken` |
 | `POST /api/rankings` | One image's selections, timings, and zoom |
 | `POST /api/participants/:id/complete` | Marks the session finished (otherwise it is partial) |

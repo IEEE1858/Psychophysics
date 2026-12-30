@@ -91,7 +91,7 @@ before(async () => {
   });
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
-      await fetch(`${BASE}/api/stats/avg-grading-ms`);
+      await fetch(`${BASE}/api/stats/median-grading-ms`);
       return;
     } catch {
       await new Promise((resolve) => setTimeout(resolve, 100));

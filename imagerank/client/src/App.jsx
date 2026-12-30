@@ -18,7 +18,7 @@ import {
   setTourSeen,
 } from './lib/session'
 import { endDeniedSession, participantHeaders } from './lib/auth'
-import { buildPlaylist, DEFAULT_AVG_GRADING_MS } from './lib/playlist'
+import { buildPlaylist, DEFAULT_GRADING_MS } from './lib/playlist'
 import StudyTour from './components/StudyTour'
 import ImageInfoButton from './components/ImageInfo'
 import ContactPrefs from './components/ContactPrefs'
@@ -175,7 +175,7 @@ function App() {
           axios
             .get(`/api/participants/${participantId}`, { headers: participantHeaders() })
             .catch((error) => error.response ?? null),
-          axios.get('/api/stats/avg-grading-ms').catch(() => null),
+          axios.get('/api/stats/median-grading-ms').catch(() => null),
           axios.get('/api/stats/collection-counts').catch(() => null),
         ])
 
@@ -251,7 +251,7 @@ function App() {
           validKeys.has(getImageKey(item.collectionId, item.imageId)),
         )
         if (playlistData.length === 0) {
-          const avgMs = statsResponse?.data?.avgMs || DEFAULT_AVG_GRADING_MS
+          const gradingMs = statsResponse?.data?.medianMs || DEFAULT_GRADING_MS
           const budgetMinutes = Number(
             getStoredDemographics()?.timeBudgetMinutes
               ?? participantResponse?.data?.participant?.time_budget_minutes,
@@ -259,7 +259,7 @@ function App() {
           playlistData = buildPlaylist({
             collections: collectionsData,
             budgetSeconds: budgetMinutes * 60,
-            avgSeconds: avgMs / 1000,
+            secondsPerImage: gradingMs / 1000,
             excludeKeys: rankedKeys,
             collectionCounts: countsResponse?.data?.counts ?? {},
           })
@@ -825,10 +825,10 @@ function App() {
     setAddingMore(true)
     try {
       const [statsResponse, countsResponse] = await Promise.all([
-        axios.get('/api/stats/avg-grading-ms').catch(() => null),
+        axios.get('/api/stats/median-grading-ms').catch(() => null),
         axios.get('/api/stats/collection-counts').catch(() => null),
       ])
-      const avgMs = statsResponse?.data?.avgMs || DEFAULT_AVG_GRADING_MS
+      const gradingMs = statsResponse?.data?.medianMs || DEFAULT_GRADING_MS
 
       const excludeKeys = new Set()
       for (const [key, state] of Object.entries(imageStates)) {
@@ -841,7 +841,7 @@ function App() {
       const nextPlaylist = buildPlaylist({
         collections,
         budgetSeconds: moreMinutes * 60,
-        avgSeconds: avgMs / 1000,
+        secondsPerImage: gradingMs / 1000,
         excludeKeys,
         collectionCounts: countsResponse?.data?.counts ?? {},
       })
