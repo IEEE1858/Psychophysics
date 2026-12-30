@@ -4,8 +4,8 @@
 // excluded so a returning participant is never shown the same image twice.
 
 // Fallback per-image grading time used until enough real timings exist to
-// compute an average from accumulated responses (issue #19).
-export const DEFAULT_AVG_GRADING_MS = 30 * 1000
+// compute a median from accumulated responses (issue #19).
+export const DEFAULT_GRADING_MS = 30 * 1000
 
 // A study key uniquely identifies an image within a collection.
 export function studyKey(collectionId, imageId) {
@@ -21,10 +21,10 @@ function shuffle(items) {
   return pool
 }
 
-// Number of images that fit in `budgetSeconds` at `avgSeconds` per image,
+// Number of images that fit in `budgetSeconds` at `secondsPerImage`,
 // always at least 1 so a participant is never handed an empty study.
-export function imagesForBudget(budgetSeconds, avgSeconds) {
-  const perImage = Math.max(1, avgSeconds)
+export function imagesForBudget(budgetSeconds, secondsPerImage) {
+  const perImage = Math.max(1, secondsPerImage)
   return Math.max(1, Math.floor(budgetSeconds / perImage))
 }
 
@@ -47,17 +47,17 @@ function orderByFewestRankings(collections, collectionCounts) {
 //
 //   collections       – library collections, each { id, images: [{ id }] }
 //   budgetSeconds      – total time the participant reported, in seconds
-//   avgSeconds         – average time spent grading one image, in seconds
+//   secondsPerImage    – typical time spent grading one image, in seconds
 //   excludeKeys        – Set of studyKey()s the participant has already ranked
 //   collectionCounts   – { [collectionId]: rankingsRecorded } for draw ordering
 export function buildPlaylist({
   collections = [],
   budgetSeconds,
-  avgSeconds,
+  secondsPerImage,
   excludeKeys = new Set(),
   collectionCounts = {},
 }) {
-  const targetCount = imagesForBudget(budgetSeconds, avgSeconds)
+  const targetCount = imagesForBudget(budgetSeconds, secondsPerImage)
 
   const pools = orderByFewestRankings(collections, collectionCounts).map((collection) => shuffle(
     (collection.images ?? [])
