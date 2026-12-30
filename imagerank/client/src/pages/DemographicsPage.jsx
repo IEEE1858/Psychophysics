@@ -17,10 +17,16 @@ import {
   getParticipantId,
   getStoredDemographics,
   hasSession,
-  setParticipantId,
+  setParticipantSession,
   setStoredDemographics,
 } from '../lib/session'
-import { authHeader, getAuthToken, register } from '../lib/auth'
+import {
+  authHeader,
+  endDeniedSession,
+  getAuthToken,
+  participantHeaders,
+  register,
+} from '../lib/auth'
 import './pages.css'
 
 // Minimum length for the optional account password (matches the server rule).
@@ -122,10 +128,14 @@ function DemographicsPage() {
   // changes, not on every keystroke in the form.
   const countryOptions = useMemo(() => localizedCountries(language), [language])
 
-  // In edit mode, prefill from whatever the participant previously entered.
-  const [demographics, setDemographics] = useState(
-    () => (isEditing && getStoredDemographics()) || INITIAL_DEMOGRAPHICS,
-  )
+  // Prefill from whatever the participant previously entered in this browser,
+  // whether they are editing or starting again after losing their session. Only a
+  // new participant gets the blanks filled in: when editing, a missing email has to
+  // stay missing (see demographicsFromServer).
+  const [demographics, setDemographics] = useState(() => {
+    const stored = getStoredDemographics()
+    return isEditing ? stored || INITIAL_DEMOGRAPHICS : { ...INITIAL_DEMOGRAPHICS, ...stored }
+  })
   const [errors, setErrors] = useState({})
   const [submitAttempted, setSubmitAttempted] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -153,7 +163,7 @@ function DemographicsPage() {
       return
     }
     axios
-      .get(`/api/participants/${participantId}`)
+      .get(`/api/participants/${participantId}`, { headers: participantHeaders() })
       .then((response) => setDemographics(demographicsFromServer(response.data.participant)))
       .catch(() => {})
   }, [isEditing])
@@ -203,7 +213,7 @@ function DemographicsPage() {
     // Caught here rather than in validate() because it depends on the password
     // field, and the participant can always clear the password and continue
     // anonymously instead.
-    if (wantsAccount && !EMAIL_RE.test(demographics.email.trim())) {
+    if (wantsAccount && !EMAIL_RE.test((demographics.email ?? '').trim())) {
       setErrors((previous) => ({ ...previous, email: 'demo.error.emailForAccount' }))
       setAccountError(t('demo.error.emailForAccount'))
       return
@@ -214,7 +224,9 @@ function DemographicsPage() {
       const participantId = getParticipantId()
       if (isEditing && participantId) {
         // Update the existing session's demographics.
-        await axios.put(`/api/participants/${participantId}`, demographics)
+        await axios.put(`/api/participants/${participantId}`, demographics, {
+          headers: participantHeaders(),
+        })
       } else {
         // Create the optional account first so the participant we create next is
         // owned by it (the server reads the Bearer token). If the email is taken
@@ -237,13 +249,18 @@ function DemographicsPage() {
         const response = await axios.post('/api/participants', demographics, {
           headers: authHeader(),
         })
-        setParticipantId(response.data.participantId)
+        setParticipantSession(response.data.participantId, response.data.participantToken)
       }
       setStoredDemographics(demographics)
       // Return to the study — it resumes wherever the participant left off.
       navigate('/study')
     } catch (error) {
       console.error('Failed to save demographics', error)
+      if (error.response?.status === 401) {
+        setStoredDemographics(demographics)
+        navigate(endDeniedSession(), { replace: true })
+        return
+      }
       setSubmitError(t('demo.error.save'))
     } finally {
       setSaving(false)
@@ -408,7 +425,7 @@ function DemographicsPage() {
 
           </div>
 
-          {!isEditing && EMAIL_RE.test(demographics.email.trim()) ? (
+          {!isEditing && EMAIL_RE.test((demographics.email ?? '').trim()) ? (
             <div className="account-optional">
               <h2>{t('demo.account.title')}</h2>
               <p>

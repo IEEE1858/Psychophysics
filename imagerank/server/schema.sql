@@ -55,6 +55,15 @@ CREATE TABLE IF NOT EXISTS participants (
   future_studies_opt_in_at TEXT
 );
 
+-- Proof that a browser owns a participant row: the hash of a random token handed
+-- out once, when the participant is created. Kept out of the participants table so
+-- it never rides along in exports. Participants from before this table existed have
+-- no row here and are reachable only through the account that owns them.
+CREATE TABLE IF NOT EXISTS participant_tokens (
+  participant_id INTEGER PRIMARY KEY REFERENCES participants(id) ON DELETE CASCADE,
+  token_hash     TEXT NOT NULL
+);
+
 -- One row per image a participant graded.
 CREATE TABLE IF NOT EXISTS image_rankings (
   id                      INTEGER PRIMARY KEY AUTOINCREMENT,

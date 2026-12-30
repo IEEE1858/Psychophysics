@@ -178,8 +178,6 @@ const reRankRankingStmt = db.prepare(`
     created_at = datetime('now')
 `);
 
-const participantExistsStmt = db.prepare("SELECT id FROM participants WHERE id = ?");
-
 function toIntOrNull(value) {
   return value != null && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
 }
@@ -211,8 +209,25 @@ function createParticipant(demographics, userAgent, accountId = null, ipAddress 
   return Number(result.lastInsertRowid);
 }
 
-function participantExists(participantId) {
-  return Boolean(participantExistsStmt.get(participantId));
+function saveParticipantTokenHash(participantId, tokenHash) {
+  db.prepare("INSERT INTO participant_tokens (participant_id, token_hash) VALUES (?, ?)").run(
+    Number(participantId),
+    tokenHash
+  );
+}
+
+// What decides who may act on a participant: the account that owns it (if any)
+// and the hash of its token (if it has one). Null when there's no such row.
+function getParticipantAccess(participantId) {
+  return (
+    db
+      .prepare(
+        `SELECT p.account_id, t.token_hash
+         FROM participants p LEFT JOIN participant_tokens t ON t.participant_id = p.id
+         WHERE p.id = ?`
+      )
+      .get(Number(participantId)) ?? null
+  );
 }
 
 const updateParticipantStmt = db.prepare(`
@@ -704,7 +719,8 @@ module.exports = {
   markParticipantComplete,
   setContactPreferences,
   listContactInterest,
-  participantExists,
+  saveParticipantTokenHash,
+  getParticipantAccess,
   recordRanking,
   getParticipantWithRankings,
   getAverageGradingMs,

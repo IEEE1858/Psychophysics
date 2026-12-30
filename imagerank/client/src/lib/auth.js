@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 import axios from 'axios'
-import { getParticipantId, setParticipantId } from './session'
+import {
+  clearParticipantSession,
+  getParticipantId,
+  getParticipantToken,
+  setParticipantSession,
+} from './session'
 
 // Optional participant accounts (issue #31). A signed session token is kept in
 // localStorage (survives restarts, so a returning participant stays signed in)
@@ -26,25 +31,49 @@ export function authHeader() {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
+// Everything this browser has to show it may act on the current participant.
+export function participantHeaders() {
+  const token = getParticipantToken()
+  return { ...authHeader(), ...(token ? { 'X-Participant-Token': token } : {}) }
+}
+
+// The server refused this browser's participant: the sign-in expired, or the
+// session predates participant tokens. Forget it and return where to go next.
+export function endDeniedSession() {
+  const wasSignedIn = Boolean(getAuthToken())
+  clearParticipantSession()
+  clearAuthToken()
+  return wasSignedIn ? '/signin' : '/demographics'
+}
+
 // Reconcile the local study session with a just-signed-in account and return
 // the participant id to resume into (or null → the account has no participant
 // yet, so the caller should route to the demographics form).
 //
 // - If there's an in-progress anonymous session on this device, attach it to
-//   the account (so the current progress is saved under it) and keep it.
+//   the account (so the current progress is saved under it) and keep it, unless
+//   the server says it isn't ours, in which case it is dropped.
 // - Otherwise adopt the participant the account already owns.
 async function reconcileParticipant(accountParticipantId) {
   const localId = getParticipantId()
   if (localId) {
     try {
-      await axios.post('/api/auth/link', { participantId: Number(localId) }, { headers: authHeader() })
-    } catch {
-      // Best-effort: the local session stays usable even if linking fails.
+      await axios.post(
+        '/api/auth/link',
+        { participantId: Number(localId) },
+        { headers: participantHeaders() },
+      )
+      return localId
+    } catch (error) {
+      if (error.response?.status !== 401) {
+        // Best-effort: the local session stays usable even if linking fails.
+        return localId
+      }
+      clearParticipantSession()
     }
-    return localId
   }
   if (accountParticipantId != null) {
-    setParticipantId(accountParticipantId)
+    setParticipantSession(accountParticipantId)
     return accountParticipantId
   }
   return null

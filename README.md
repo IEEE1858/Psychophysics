@@ -127,13 +127,18 @@ Selected endpoints:
 | -------- | ----- |
 | `GET /api/library` | Collections, images, variants, thumbnails, EXIF |
 | `GET /api/stats/avg-grading-ms`, `/api/stats/collection-counts` | Inputs to playlist sizing and balancing |
-| `POST /api/participants`, `PUT/GET /api/participants/:id` | Demographics; resume a session |
+| `POST /api/participants`, `PUT/GET /api/participants/:id` | Demographics; resume a session. Creating one returns a `participantToken` |
 | `POST /api/rankings` | One image's selections, timings, and zoom |
 | `POST /api/participants/:id/complete` | Marks the session finished (otherwise it is partial) |
 | `POST /api/participants/:id/contact-preferences` | Results / future-studies opt-ins |
 | `POST /api/auth/register`, `/login`, `/link`; `GET /api/auth/me`, `/google/start`, `/google/callback` | Optional participant accounts |
 | `GET /api/export`, `/api/export.csv` | Full data export (admin sign-in required) |
 | `GET /api/admin/*` | Submissions, analytics, contact lists, admin users (Basic auth) |
+
+Everything that reads or changes a participant (`/api/participants/:id/*`, `/api/rankings`,
+`/api/auth/link`) needs proof of ownership: the `participantToken` in an `X-Participant-Token` header,
+or a session for the account that owns the participant. Only a hash of the token is stored, in
+`participant_tokens`. `npm test` in `imagerank/server` covers these rules.
 
 ### Database
 

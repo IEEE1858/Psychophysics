@@ -8,6 +8,7 @@ import { useLibrary } from '../lib/useLibrary'
 import { thumbnailFor } from '../lib/sample'
 import { useT } from '../lib/i18n'
 import { getParticipantId } from '../lib/session'
+import { endDeniedSession, participantHeaders } from '../lib/auth'
 import './pages.css'
 
 // Render a chosen processing level as "L3 / 8", or an em dash when the
@@ -40,16 +41,21 @@ function RankingsPage() {
 
     let active = true
     axios
-      .get(`/api/participants/${participantId}`)
+      .get(`/api/participants/${participantId}`, { headers: participantHeaders() })
       .then((response) => {
         if (active) {
           setRankings(response.data?.rankings ?? [])
         }
       })
-      .catch(() => {
-        if (active) {
-          setError('rankings.errorLoad')
+      .catch((requestError) => {
+        if (!active) {
+          return
         }
+        if (requestError.response?.status === 401) {
+          navigate(endDeniedSession(), { replace: true })
+          return
+        }
+        setError('rankings.errorLoad')
       })
     return () => {
       active = false
@@ -68,7 +74,7 @@ function RankingsPage() {
   }, [library])
 
   // Only images that carry an actual decision are revisable; a row with neither
-  // selection (e.g. saved by the unload beacon mid-browse) is not shown.
+  // selection (e.g. saved on unload mid-browse) is not shown.
   const rankedItems = useMemo(
     () =>
       (rankings ?? []).filter(
