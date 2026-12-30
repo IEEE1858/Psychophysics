@@ -132,7 +132,7 @@ Selected endpoints:
 | `POST /api/participants/:id/complete` | Marks the session finished (otherwise it is partial) |
 | `POST /api/participants/:id/contact-preferences` | Results / future-studies opt-ins |
 | `POST /api/auth/register`, `/login`, `/link`; `GET /api/auth/me`, `/google/start`, `/google/callback` | Optional participant accounts |
-| `GET /api/export`, `/api/export.csv` | Full data export |
+| `GET /api/export`, `/api/export.csv` | Full data export (admin sign-in required) |
 | `GET /api/admin/*` | Submissions, analytics, contact lists, admin users (Basic auth) |
 
 ### Database

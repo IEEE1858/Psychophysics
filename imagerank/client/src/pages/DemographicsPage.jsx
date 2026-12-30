@@ -301,7 +301,7 @@ function DemographicsPage() {
               name="email"
               label={t('demo.emailOptional')}
               placeholder={t('demo.emailPlaceholder')}
-              value={demographics.email}
+              value={demographics.email ?? ''}
               onChange={handleChange}
               error={Boolean(errors.email)}
               helperText={errors.email ? t(errors.email) : ''}

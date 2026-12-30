@@ -217,7 +217,9 @@ function participantExists(participantId) {
 
 const updateParticipantStmt = db.prepare(`
   UPDATE participants SET
-    age = :age, gender = :gender, email = :email, self_description = :selfDescription,
+    age = :age, gender = :gender,
+    email = CASE WHEN :keepEmail = 1 THEN email ELSE :email END,
+    self_description = :selfDescription,
     vision_status = :visionStatus, vision_details = :visionDetails, color_blind = :colorBlind,
     country_of_origin = :countryOfOrigin, display_type = :displayType, lighting = :lighting,
     time_budget_minutes = :timeBudgetMinutes
@@ -225,9 +227,12 @@ const updateParticipantStmt = db.prepare(`
 `);
 
 // Update an existing participant's demographics (the "edit demographics" flow).
+// A missing email leaves the stored one alone, since a form prefilled from the
+// server is never told it; an empty one clears it.
 function updateParticipant(participantId, demographics) {
   updateParticipantStmt.run({
     id: Number(participantId),
+    keepEmail: demographics.email === undefined ? 1 : 0,
     age: demographics.age != null && demographics.age !== "" ? Number(demographics.age) : null,
     gender: demographics.gender ?? null,
     email: normalizeEmail(demographics.email),

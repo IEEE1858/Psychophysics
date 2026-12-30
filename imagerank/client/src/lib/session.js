@@ -76,11 +76,13 @@ export function setTourSeen() {
 }
 
 // Map a server participant row (snake_case) into the demographics form shape.
+// The server doesn't send the email back, so it is left undefined: that drops it
+// from the saved payload, which tells the server to keep the one it has.
 export function demographicsFromServer(participant) {
   return {
     age: participant.age != null ? String(participant.age) : '',
     gender: participant.gender ?? '',
-    email: participant.email ?? '',
+    email: undefined,
     selfDescription: participant.self_description ?? '',
     visionStatus: participant.vision_status ?? '',
     visionDetails: participant.vision_details ?? '',

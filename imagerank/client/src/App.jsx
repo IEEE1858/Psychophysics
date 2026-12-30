@@ -187,11 +187,7 @@ function App() {
         setContactPrefs({
           results: Boolean(participantRow?.results_opt_in),
           futureStudies: Boolean(participantRow?.future_studies_opt_in),
-          email:
-            participantRow?.contact_email
-            ?? participantRow?.email
-            ?? getStoredDemographics()?.email
-            ?? '',
+          email: getStoredDemographics()?.email ?? '',
         })
 
         const rankings = participantResponse?.data?.rankings ?? []

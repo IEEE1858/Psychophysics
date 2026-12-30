@@ -325,6 +325,16 @@ app.get("/api/stats/collection-counts", (_req, res) => {
   }
 });
 
+// Responses about people must not be kept by browsers or by the CDN in front of
+// us, which caches some file extensions (.csv included) unless told not to.
+app.use(
+  ["/api/participants", "/api/export", "/api/export.csv", "/api/admin", "/api/auth"],
+  (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  },
+);
+
 // Create a participant from the demographics questionnaire. Returns the new id,
 // which the client sends back with each image ranking.
 app.post("/api/participants", optionalAuth, (req, res) => {
@@ -410,6 +420,15 @@ app.post("/api/rankings", (req, res) => {
   }
 });
 
+// The participant columns the client needs to resume a session. Contact details
+// and technical identifiers are deliberately left out, and listing what is
+// allowed (rather than what isn't) keeps future columns out by default.
+const RESUMABLE_PARTICIPANT_FIELDS = [
+  "id", "age", "gender", "self_description", "vision_status", "vision_details",
+  "color_blind", "country_of_origin", "display_type", "lighting",
+  "time_budget_minutes", "results_opt_in", "future_studies_opt_in",
+];
+
 // Retrieve a single participant and their rankings. Used to resume a session
 // (restore progress) and to prefill the "edit demographics" form.
 app.get("/api/participants/:id", (req, res) => {
@@ -417,7 +436,12 @@ app.get("/api/participants/:id", (req, res) => {
   if (!record) {
     return res.status(404).json({ error: "Participant not found." });
   }
-  res.json(record);
+  res.json({
+    participant: Object.fromEntries(
+      RESUMABLE_PARTICIPANT_FIELDS.map((field) => [field, record.participant[field]]),
+    ),
+    rankings: record.rankings,
+  });
 });
 
 // Update an existing participant's demographics (edit demographics flow).
@@ -482,8 +506,9 @@ app.post("/api/participants/:id/contact-preferences", (req, res) => {
   }
 });
 
-// Dump everything as JSON for analysis/export.
-app.get("/api/export", (_req, res) => {
+// Dump everything as JSON for analysis/export. Admin only: this includes
+// participants' contact details.
+app.get("/api/export", requireAdmin, (_req, res) => {
   res.json(exportAll());
 });
 
@@ -505,8 +530,9 @@ function toCsv(columns, rows) {
   return lines.join("\n");
 }
 
-// One CSV row per ranking with the participant's demographics joined in.
-app.get("/api/export.csv", (_req, res) => {
+// One CSV row per ranking with the participant's demographics joined in. Admin
+// only, like the JSON export.
+app.get("/api/export.csv", requireAdmin, (_req, res) => {
   const rows = exportRankingsFlat();
   const columns = [
     "ranking_id", "participant_id", "age", "gender", "email", "self_description",
